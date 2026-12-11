@@ -12,6 +12,9 @@ const ubicacionInput = document.getElementById('ubicacion');
 const estadoSelect = document.getElementById('estado');
 const presupuestoInput = document.getElementById('presupuesto');
 const tablaBody = document.getElementById('tabla-proyectos-body');
+const filtroTexto = document.getElementById('filtro-texto');
+const filtroEstado = document.getElementById('filtro-estado');
+const contadorResultados = document.getElementById('contador-resultados');
 const formTitle = document.getElementById('form-title');
 const btnSubmit = document.getElementById('btn-submit');
 const btnCancel = document.getElementById('btn-cancel');
@@ -20,6 +23,8 @@ const btnCalcular = document.getElementById('btn-calcular');
 const btnEnviar = document.getElementById('btn-enviar');
 const resultadosDiv = document.getElementById('resultados');
 const tablaPresupuestosBody = document.getElementById('tabla-presupuestos-body');
+
+let proyectosCargados = [];
 
 // --- GESTIÓN DE TEMA (MODO CLARO / OSCURO) ---
 const THEME_STORAGE_KEY = 'aerograff-theme';
@@ -69,6 +74,13 @@ document.addEventListener('DOMContentLoaded', () => {
     persistTheme(next);
   });
 
+  if (filtroTexto) {
+    filtroTexto.addEventListener('input', actualizarVistaProyectos);
+  }
+  if (filtroEstado) {
+    filtroEstado.addEventListener('change', actualizarVistaProyectos);
+  }
+
   cargarProyectos();
   proyectoForm.addEventListener('submit', guardarProyecto);
   btnCancel.addEventListener('click', resetFormulario);
@@ -83,10 +95,45 @@ async function cargarProyectos() {
   try {
     const response = await fetch(API_URL);
     const result = await response.json();
-    renderTabla(result.data);
+    proyectosCargados = Array.isArray(result.data) ? result.data : [];
+    actualizarVistaProyectos();
   } catch (error) {
     console.error('Error al cargar proyectos:', error);
-    tablaBody.innerHTML = `<tr><td colspan="7" style="text-align:center; color:#ff007f;">Error al conectar con la API (puerto 3000).</td></tr>`;
+    proyectosCargados = [];
+    if (contadorResultados) {
+      contadorResultados.textContent = 'Mostrando 0 de 0 murales';
+    }
+    tablaBody.innerHTML = `<tr><td colspan="7" class="tabla-error">Error al conectar con la API (puerto 3000).</td></tr>`;
+  }
+}
+
+function normalizarTexto(str) {
+  return String(str ?? '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim();
+}
+
+function aplicarFiltros() {
+  const termino = normalizarTexto(filtroTexto ? filtroTexto.value : '');
+  const estado = filtroEstado ? filtroEstado.value : '';
+
+  return proyectosCargados.filter((p) => {
+    const coincideTexto = termino === '' ||
+      normalizarTexto(p.titulo).includes(termino) ||
+      normalizarTexto(p.cliente).includes(termino) ||
+      normalizarTexto(p.ubicacion).includes(termino);
+    const coincideEstado = estado === '' || p.estado === estado;
+    return coincideTexto && coincideEstado;
+  });
+}
+
+function actualizarVistaProyectos() {
+  const visibles = aplicarFiltros();
+  renderTabla(visibles);
+  if (contadorResultados) {
+    contadorResultados.textContent = `Mostrando ${visibles.length} de ${proyectosCargados.length} murales`;
   }
 }
 
@@ -95,7 +142,16 @@ function renderTabla(proyectos) {
   tablaBody.innerHTML = '';
 
   if (!proyectos || proyectos.length === 0) {
-    tablaBody.innerHTML = `<tr><td colspan="7" style="text-align:center;">No hay proyectos registrados aún.</td></tr>`;
+    const mensaje = proyectosCargados.length > 0
+      ? 'No hay murales que coincidan con la búsqueda o el filtro.'
+      : 'No hay proyectos registrados aún.';
+    const tr = document.createElement('tr');
+    const td = document.createElement('td');
+    td.colSpan = 7;
+    td.className = 'tabla-mensaje';
+    td.textContent = mensaje;
+    tr.appendChild(td);
+    tablaBody.appendChild(tr);
     return;
   }
 
@@ -218,11 +274,11 @@ function calcularPresupuesto() {
   const tipoMural = document.getElementById('tipo-mural-calc').value;
 
   if (!superficie || superficie <= 0) {
-    resultadosDiv.innerHTML = '<p style="color:#ff007f;">Error: La superficie debe ser mayor a 0.</p>';
+    resultadosDiv.innerHTML = '<p class="resultado-error">Error: La superficie debe ser mayor a 0.</p>';
     return;
   }
   if (!altura || altura <= 0) {
-    resultadosDiv.innerHTML = '<p style="color:#ff007f;">Error: La altura debe ser mayor a 0.</p>';
+    resultadosDiv.innerHTML = '<p class="resultado-error">Error: La altura debe ser mayor a 0.</p>';
     return;
   }
 
@@ -343,7 +399,7 @@ function renderTablaPresupuestos(presupuestos) {
   tablaPresupuestosBody.innerHTML = '';
 
   if (!presupuestos || presupuestos.length === 0) {
-    tablaPresupuestosBody.innerHTML = `<tr><td colspan="6" style="text-align:center;">No hay presupuestos registrados aún.</td></tr>`;
+    tablaPresupuestosBody.innerHTML = `<tr><td colspan="6" class="tabla-mensaje">No hay presupuestos registrados aún.</td></tr>`;
     return;
   }
 

@@ -100,6 +100,22 @@
       
       <div class="table-card">
         <h3>Murales Registrados</h3>
+        <div class="filtros-bar" role="search" aria-label="Filtrar murales registrados">
+          <div class="filtro-campo">
+            <label for="filtro-texto">Buscar mural</label>
+            <input type="search" id="filtro-texto" placeholder="Título, cliente o ubicación" autocomplete="off">
+          </div>
+          <div class="filtro-campo">
+            <label for="filtro-estado">Estado</label>
+            <select id="filtro-estado">
+              <option value="">Todos</option>
+              <option value="Planificación">Planificación</option>
+              <option value="En Progreso">En Progreso</option>
+              <option value="Completado">Completado</option>
+            </select>
+          </div>
+          <p id="contador-resultados" class="filtros-contador" aria-live="polite">Mostrando 0 de 0 murales</p>
+        </div>
         <div class="table-wrapper">
           <table>
             <thead>
