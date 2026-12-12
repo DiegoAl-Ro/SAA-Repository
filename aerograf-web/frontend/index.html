@@ -180,6 +180,14 @@
         <div id="resultados">
           <p>Introduce los datos y haz clic en "Calcular"</p>
         </div>
+        <div id="conversion-actions" class="conversion-actions hidden">
+          <p class="conversion-actions-label">Importe estimado: <span id="conversion-importe" class="conversion-importe">-</span></p>
+          <div class="conversion-actions-buttons">
+            <button type="button" id="btn-convertir-proyecto" class="btn-convertir-proyecto">Convertir en Proyecto</button>
+            <button type="button" id="btn-autorrellenar-proyecto" class="btn-autorrellenar-proyecto">Autorrellenar formulario</button>
+          </div>
+        </div>
+        <div id="conversion-feedback" class="conversion-feedback" role="status" aria-live="polite"></div>
       </div>
     </div>
     
@@ -196,6 +204,7 @@
               <th>Altura (m)</th>
               <th>Tipo de Mural</th>
               <th>Coste Total</th>
+              <th>Estado</th>
             </tr>
           </thead>
           <tbody id="tabla-presupuestos-body">

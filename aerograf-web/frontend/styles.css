@@ -529,8 +529,9 @@ button:focus-visible,
   font-size: 1rem;
 }
 
-.resultado-error {
-  color: var(--accent-error);
+.calculator-error {
+  color: var(--accent-magenta);
+  font-weight: 600;
 }
 
 .btn-calcular {
@@ -561,6 +562,113 @@ button:focus-visible,
 
 .btn-enviar:hover {
   transform: translateY(-2px);
+}
+
+.conversion-actions {
+  margin-top: 1.5rem;
+  padding-top: 1.25rem;
+  border-top: 1px solid var(--border-color);
+}
+
+.conversion-actions-label {
+  margin-bottom: 1rem;
+  color: var(--text-muted);
+  font-size: 0.95rem;
+}
+
+.conversion-importe {
+  color: var(--accent-cyan);
+  font-size: 1.05rem;
+}
+
+.conversion-actions-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
+.btn-convertir-proyecto,
+.btn-autorrellenar-proyecto {
+  flex: 1 1 14rem;
+  min-width: 0;
+  padding: 0.85rem 1rem;
+  border-radius: 4px;
+  font-weight: 700;
+  font-size: 0.95rem;
+  cursor: pointer;
+  transition: transform 0.2s, box-shadow 0.2s, background-color 0.2s, border-color 0.2s, opacity 0.2s;
+}
+
+.btn-convertir-proyecto {
+  border: none;
+  color: #fff;
+  background: linear-gradient(45deg, var(--accent-cyan), var(--accent-magenta));
+  box-shadow: 0 0 14px rgba(0, 240, 255, 0.2);
+}
+
+.btn-autorrellenar-proyecto {
+  border: 1px solid var(--accent-cyan);
+  color: var(--accent-cyan);
+  background: transparent;
+}
+
+.btn-convertir-proyecto:hover,
+.btn-autorrellenar-proyecto:hover {
+  transform: translateY(-2px);
+}
+
+.btn-convertir-proyecto:hover {
+  box-shadow: 0 0 18px rgba(255, 0, 127, 0.25);
+}
+
+.btn-autorrellenar-proyecto:hover {
+  background-color: var(--btn-secondary-bg);
+}
+
+.btn-convertir-proyecto:focus-visible,
+.btn-autorrellenar-proyecto:focus-visible,
+.btn-calcular:focus-visible,
+.btn-enviar:focus-visible,
+.btn-submit:focus-visible,
+.btn-cancel:focus-visible {
+  outline: 2px solid var(--accent-cyan);
+  outline-offset: 3px;
+}
+
+.btn-convertir-proyecto:disabled {
+  cursor: not-allowed;
+  opacity: 0.72;
+  transform: none;
+  box-shadow: none;
+}
+
+.conversion-feedback,
+.form-feedback {
+  margin-top: 1rem;
+  padding: 0.85rem 1rem;
+  border-radius: 4px;
+  border: 1px solid transparent;
+  font-size: 0.92rem;
+  line-height: 1.5;
+}
+
+.conversion-feedback:empty,
+.form-feedback:empty {
+  display: none;
+}
+
+.conversion-feedback-success,
+.form-feedback-success {
+  color: var(--text-main);
+  background-color: rgba(0, 240, 255, 0.08);
+  border-color: var(--accent-cyan);
+}
+
+.conversion-feedback-error,
+.form-feedback-error {
+  color: var(--text-main);
+  background-color: rgba(255, 0, 127, 0.1);
+  border-color: var(--accent-magenta);
 }
 
 .calculator-form label {
@@ -678,6 +786,26 @@ button:focus-visible,
   .calculator-container,
   .crud-container {
     grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 480px) {
+  .hero-content h1 {
+    font-size: 2rem;
+  }
+
+  .form-buttons,
+  .conversion-actions-buttons {
+    flex-direction: column;
+  }
+
+  .btn-convertir-proyecto,
+  .btn-autorrellenar-proyecto,
+  .btn-calcular,
+  .btn-enviar,
+  .btn-submit,
+  .btn-cancel {
+    width: 100%;
   }
 }
 
