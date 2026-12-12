@@ -49,7 +49,8 @@ db.serialize(() => {
       altura_m REAL NOT NULL,
       tipo_mural TEXT NOT NULL,
       fecha_estimada DATETIME NOT NULL,
-      coste_total REAL NOT NULL
+      coste_total REAL NOT NULL,
+      estado TEXT NOT NULL DEFAULT 'Pendiente' CHECK (estado IN ('Pendiente', 'Aceptado'))
     )
   `, (err) => {
     if (err) {
@@ -57,6 +58,29 @@ db.serialize(() => {
     } else {
       console.log('Tabla "presupuestos" verificada/creada correctamente.');
     }
+  });
+
+  db.all("PRAGMA table_info(presupuestos)", [], (err, columnas) => {
+    if (err) {
+      console.error('Error al comprobar la tabla presupuestos:', err.message);
+      return;
+    }
+
+    const tieneEstado = Array.isArray(columnas) && columnas.some((columna) => columna.name === 'estado');
+    if (tieneEstado) {
+      return;
+    }
+
+    db.run(
+      "ALTER TABLE presupuestos ADD COLUMN estado TEXT NOT NULL DEFAULT 'Pendiente' CHECK (estado IN ('Pendiente', 'Aceptado'))",
+      (alterErr) => {
+        if (alterErr) {
+          console.error('Error al migrar la columna estado de presupuestos:', alterErr.message);
+        } else {
+          console.log('Columna "estado" añadida a la tabla "presupuestos".');
+        }
+      }
+    );
   });
 });
 
@@ -68,8 +92,18 @@ function obtenerFechaMadrid() {
 }
 
 const ESTADOS_PROYECTO = ['Planificación', 'En Progreso', 'Completado', 'Cancelado'];
+const TIPOS_MURAL_LEGIBLES = {
+  estandar: 'Estándar',
+  complejo: 'Complejo',
+  ultra: 'Ultra Complexo'
+};
 
 function validarIdProyecto(id) {
+  const numero = Number(id);
+  return Number.isInteger(numero) && numero > 0 ? numero : null;
+}
+
+function validarIdPresupuesto(id) {
   const numero = Number(id);
   return Number.isInteger(numero) && numero > 0 ? numero : null;
 }
@@ -100,6 +134,42 @@ function normalizarProyecto(body) {
     estado: body.estado,
     presupuesto: Number(body.presupuesto)
   };
+}
+
+function validarCamposOpcionalesConversion(body) {
+  if (body === undefined || body === null || (typeof body === 'object' && !Array.isArray(body) && Object.keys(body).length === 0)) {
+    return { error: null, data: {} };
+  }
+
+  if (typeof body !== 'object' || Array.isArray(body)) {
+    return { error: 'El título y la ubicación, si se envían, deben ser textos no vacíos.', data: null };
+  }
+
+  const data = {};
+  if (Object.prototype.hasOwnProperty.call(body, 'titulo')) {
+    if (typeof body.titulo !== 'string' || body.titulo.trim().length === 0) {
+      return { error: 'El título y la ubicación, si se envían, deben ser textos no vacíos.', data: null };
+    }
+    data.titulo = body.titulo.trim();
+  }
+
+  if (Object.prototype.hasOwnProperty.call(body, 'ubicacion')) {
+    if (typeof body.ubicacion !== 'string' || body.ubicacion.trim().length === 0) {
+      return { error: 'El título y la ubicación, si se envían, deben ser textos no vacíos.', data: null };
+    }
+    data.ubicacion = body.ubicacion.trim();
+  }
+
+  return { error: null, data };
+}
+
+function generarTituloProyecto(presupuesto) {
+  const tipo = typeof presupuesto.tipo_mural === 'string' ? presupuesto.tipo_mural.trim() : '';
+  const tipoLegible = TIPOS_MURAL_LEGIBLES[tipo] || tipo || 'Mural';
+  const cliente = typeof presupuesto.cliente === 'string' && presupuesto.cliente.trim().length > 0
+    ? presupuesto.cliente.trim()
+    : 'Cliente';
+  return `Mural ${tipoLegible} - ${cliente}`;
 }
 
 app.get('/api/proyectos', (req, res) => {
@@ -242,12 +312,13 @@ app.post('/api/presupuestos', (req, res) => {
 
   // Usar fecha en formato ISO con zona Europa/Madrid
   const fechaFormateada = fecha_estimada;
+  const estado = 'Pendiente';
 
   const sql = `
-    INSERT INTO presupuestos (cliente, superficie_m2, altura_m, tipo_mural, fecha_estimada, coste_total)
-    VALUES (?, ?, ?, ?, ?, ?)
+    INSERT INTO presupuestos (cliente, superficie_m2, altura_m, tipo_mural, fecha_estimada, coste_total, estado)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
   `;
-  const params = [cliente, superficie_m2, altura_m, tipo_mural, fechaFormateada, coste_total];
+  const params = [cliente, superficie_m2, altura_m, tipo_mural, fechaFormateada, coste_total, estado];
 
   db.run(sql, params, function (err) {
     if (err) {
@@ -262,8 +333,156 @@ app.post('/api/presupuestos', (req, res) => {
         altura_m,
         tipo_mural,
         fecha_estimada: fechaFormateada,
-        coste_total
+        coste_total,
+        estado
       }
+    });
+  });
+});
+
+app.post('/api/presupuestos/:id/convertir', (req, res) => {
+  const id = validarIdPresupuesto(req.params.id);
+  if (!id) {
+    return res.status(400).json({ error: 'El ID del presupuesto debe ser un número entero positivo.' });
+  }
+
+  const validacionBody = validarCamposOpcionalesConversion(req.body);
+  if (validacionBody.error) {
+    return res.status(400).json({ error: validacionBody.error });
+  }
+
+  let respuestaEnviada = false;
+  const enviar = (status, payload) => {
+    if (respuestaEnviada) {
+      return;
+    }
+    respuestaEnviada = true;
+    res.status(status).json(payload);
+  };
+
+  const enviarErrorInterno = (err, finalizar) => {
+    if (err) {
+      console.error('Error al convertir presupuesto:', err.message);
+    }
+    const errorRespuesta = { error: 'No se pudo completar la conversión del presupuesto.' };
+    if (typeof finalizar === 'function') {
+      finalizar(500, errorRespuesta);
+      return;
+    }
+    enviar(500, errorRespuesta);
+  };
+
+  db.serialize(() => {
+    let transaccionActiva = false;
+
+    db.run('BEGIN IMMEDIATE', (beginErr) => {
+      if (beginErr) {
+        return enviarErrorInterno(beginErr);
+      }
+      transaccionActiva = true;
+
+      db.get('SELECT * FROM presupuestos WHERE id = ?', [id], (selectErr, presupuesto) => {
+        if (selectErr) {
+          return db.run('ROLLBACK', () => {
+            transaccionActiva = false;
+            enviarErrorInterno(selectErr);
+          });
+        }
+
+        if (!presupuesto) {
+          return db.run('ROLLBACK', () => {
+            transaccionActiva = false;
+            enviar(404, { error: 'Presupuesto no encontrado.' });
+          });
+        }
+
+        if (presupuesto.estado === 'Aceptado') {
+          return db.run('ROLLBACK', () => {
+            transaccionActiva = false;
+            enviar(409, { error: 'El presupuesto ya fue convertido en proyecto (estado Aceptado).' });
+          });
+        }
+
+        const titulo = validacionBody.data.titulo || generarTituloProyecto(presupuesto);
+        const ubicacion = validacionBody.data.ubicacion || 'Por definir';
+        const cliente = typeof presupuesto.cliente === 'string' ? presupuesto.cliente : '';
+        const presupuestoProyecto = Number(presupuesto.coste_total);
+
+        const sqlInsertProyecto = `
+          INSERT INTO proyectos (titulo, cliente, ubicacion, estado, presupuesto)
+          VALUES (?, ?, ?, 'Planificación', ?)
+        `;
+        const paramsProyecto = [titulo, cliente, ubicacion, presupuestoProyecto];
+
+        db.run(sqlInsertProyecto, paramsProyecto, function (insertErr) {
+          if (insertErr) {
+            return db.run('ROLLBACK', () => {
+              transaccionActiva = false;
+              enviarErrorInterno(insertErr);
+            });
+          }
+
+          const proyectoId = this.lastID;
+          db.run(
+            "UPDATE presupuestos SET estado = 'Aceptado' WHERE id = ? AND (estado IS NULL OR estado <> 'Aceptado')",
+            [id],
+            function (updateErr) {
+              if (updateErr) {
+                return db.run('ROLLBACK', () => {
+                  transaccionActiva = false;
+                  enviarErrorInterno(updateErr);
+                });
+              }
+
+              if (this.changes !== 1) {
+                return db.run('ROLLBACK', () => {
+                  transaccionActiva = false;
+                  enviar(409, { error: 'El presupuesto ya fue convertido en proyecto (estado Aceptado).' });
+                });
+              }
+
+              db.get('SELECT * FROM proyectos WHERE id = ?', [proyectoId], (proyectoErr, proyecto) => {
+                if (proyectoErr || !proyecto) {
+                  return db.run('ROLLBACK', () => {
+                    transaccionActiva = false;
+                    enviarErrorInterno(proyectoErr || new Error('Proyecto no encontrado tras la conversión.'));
+                  });
+                }
+
+                db.get('SELECT * FROM presupuestos WHERE id = ?', [id], (presupuestoErr, presupuestoActualizado) => {
+                  if (presupuestoErr || !presupuestoActualizado) {
+                    return db.run('ROLLBACK', () => {
+                      transaccionActiva = false;
+                      enviarErrorInterno(presupuestoErr || new Error('Presupuesto no encontrado tras la conversión.'));
+                    });
+                  }
+
+                  db.run('COMMIT', (commitErr) => {
+                    if (commitErr) {
+                      if (transaccionActiva) {
+                        return db.run('ROLLBACK', () => {
+                          transaccionActiva = false;
+                          enviarErrorInterno(commitErr);
+                        });
+                      }
+                      return enviarErrorInterno(commitErr);
+                    }
+
+                    transaccionActiva = false;
+                    enviar(201, {
+                      message: 'Presupuesto convertido en proyecto con éxito',
+                      data: {
+                        proyecto,
+                        presupuesto: presupuestoActualizado
+                      }
+                    });
+                  });
+                });
+              });
+            }
+          );
+        });
+      });
     });
   });
 });

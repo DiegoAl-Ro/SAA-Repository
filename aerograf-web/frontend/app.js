@@ -20,6 +20,19 @@ const btnCalcular = document.getElementById('btn-calcular');
 const btnEnviar = document.getElementById('btn-enviar');
 const resultadosDiv = document.getElementById('resultados');
 const tablaPresupuestosBody = document.getElementById('tabla-presupuestos-body');
+const conversionActions = document.getElementById('conversion-actions');
+const conversionImporte = document.getElementById('conversion-importe');
+const conversionFeedback = document.getElementById('conversion-feedback');
+const btnConvertirProyecto = document.getElementById('btn-convertir-proyecto');
+const btnAutorrellenarProyecto = document.getElementById('btn-autorrellenar-proyecto');
+const proyectosSection = document.getElementById('proyectos');
+
+const FORM_TITLE_DEFAULT = 'Registrar Nuevo Proyecto';
+const FORM_SUBMIT_DEFAULT = 'Guardar Proyecto';
+const FORM_TITLE_DESDE_PRESUPUESTO = 'Nuevo Proyecto desde Presupuesto';
+const FORM_SUBMIT_DESDE_PRESUPUESTO = 'Convertir en Proyecto';
+const CONVERSION_BTN_DEFAULT = 'Convertir en Proyecto';
+const CONVERSION_BTN_DONE = 'Convertido en Proyecto';
 
 // --- GESTIÓN DE TEMA (MODO CLARO / OSCURO) ---
 const THEME_STORAGE_KEY = 'aerograff-theme';
@@ -76,6 +89,8 @@ document.addEventListener('DOMContentLoaded', () => {
   calculatorForm.addEventListener('submit', enviarCalculadora);
   btnEnviar.addEventListener('click', enviarCalculadora);
   btnCalcular.addEventListener('click', calcularPresupuesto);
+  btnConvertirProyecto.addEventListener('click', convertirPresupuestoEnProyecto);
+  btnAutorrellenarProyecto.addEventListener('click', autorrellenarFormularioProyecto);
 });
 
 // 1. OBTENER Y MOSTRAR PROYECTOS (READ)
@@ -117,9 +132,106 @@ function renderTabla(proyectos) {
   });
 }
 
+async function convertirPresupuestoPorApi(presupuestoId, datosConversion) {
+  const response = await fetch(`${BUDGET_API_URL}/${presupuestoId}/convertir`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(datosConversion)
+  });
+  const resultado = await leerRespuestaJson(response);
+  return { response, resultado };
+}
+
+function aplicarExitoConversion() {
+  btnConvertirProyecto.disabled = true;
+  btnConvertirProyecto.textContent = CONVERSION_BTN_DONE;
+  btnEnviar.classList.add('hidden');
+}
+
+function restaurarBotonConversion() {
+  btnConvertirProyecto.disabled = false;
+  btnConvertirProyecto.textContent = CONVERSION_BTN_DEFAULT;
+}
+
+async function convertirPresupuestoEnProyecto() {
+  limpiarMensajeConversion();
+
+  const datos = obtenerDatosCalculo();
+  if (!datos.datosValidos) {
+    mostrarMensajeConversion('Primero debe calcular un presupuesto válido antes de convertirlo en proyecto.', 'error');
+    return;
+  }
+
+  btnConvertirProyecto.disabled = true;
+  btnConvertirProyecto.textContent = 'Convirtiendo...';
+
+  try {
+    const presupuestoId = await guardarPresupuestoSiHaceFalta();
+    await cargarPresupuestos();
+
+    const titulo = generarTituloSugerido(datos.cliente, datos.tipoMural);
+    const { response, resultado } = await convertirPresupuestoPorApi(presupuestoId, { titulo });
+
+    if (response.ok) {
+      mostrarMensajeConversion((resultado && resultado.message) || 'Presupuesto convertido en proyecto con éxito.', 'success');
+      aplicarExitoConversion();
+      await Promise.all([cargarProyectos(), cargarPresupuestos()]);
+      return;
+    }
+
+    if (response.status === 409) {
+      mostrarMensajeConversion((resultado && resultado.error) || 'El presupuesto ya fue convertido en proyecto.', 'error');
+      aplicarExitoConversion();
+      await Promise.all([cargarProyectos(), cargarPresupuestos()]);
+      return;
+    }
+
+    const mensaje = (resultado && resultado.error) || 'No se pudo convertir el presupuesto en proyecto.';
+    mostrarMensajeConversion(mensaje, 'error');
+    restaurarBotonConversion();
+  } catch (error) {
+    const mensaje = error && error.message ? error.message : 'No se pudo completar la conversión. Revise la conexión e inténtelo de nuevo.';
+    mostrarMensajeConversion(mensaje, 'error');
+    restaurarBotonConversion();
+  }
+}
+
+function autorrellenarFormularioProyecto() {
+  limpiarMensajeConversion();
+  limpiarMensajeFormularioProyecto();
+
+  const datos = obtenerDatosCalculo();
+  if (!datos.datosValidos) {
+    mostrarMensajeConversion('Primero debe calcular un presupuesto válido antes de autorrellenar el formulario.', 'error');
+    return;
+  }
+
+  proyectoForm.reset();
+  proyectoIdInput.value = '';
+  tituloInput.value = generarTituloSugerido(datos.cliente, datos.tipoMural);
+  clienteInput.value = datos.cliente;
+  presupuestoInput.value = String(Number(datos.costeTotal.toFixed(2)));
+  estadoSelect.value = 'Planificación';
+  ubicacionInput.value = '';
+
+  formTitle.textContent = FORM_TITLE_DESDE_PRESUPUESTO;
+  btnSubmit.textContent = FORM_SUBMIT_DESDE_PRESUPUESTO;
+  btnCancel.classList.remove('hidden');
+  marcarOrigenPresupuestoFormulario();
+
+  if (proyectosSection && typeof proyectosSection.scrollIntoView === 'function') {
+    proyectosSection.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  const destinoFoco = ubicacionInput.value.trim() ? tituloInput : ubicacionInput;
+  destinoFoco.focus();
+  mostrarMensajeConversion('Formulario autorrellenado. Revise la ubicación y confirme la conversión desde el panel de proyectos.', 'success');
+}
+
 // 2. CREAR O ACTUALIZAR PROYECTO (CREATE / UPDATE)
 async function guardarProyecto(e) {
   e.preventDefault();
+  limpiarMensajeFormularioProyecto();
 
   const id = proyectoIdInput.value;
   const proyectoData = {
@@ -131,6 +243,54 @@ async function guardarProyecto(e) {
   };
 
   const esEdicion = Boolean(id);
+
+  if (!esEdicion && formularioTieneOrigenPresupuesto()) {
+    btnSubmit.disabled = true;
+    btnSubmit.textContent = 'Convirtiendo...';
+    try {
+      const presupuestoId = await guardarPresupuestoSiHaceFalta();
+      await cargarPresupuestos();
+      const { response, resultado } = await convertirPresupuestoPorApi(presupuestoId, {
+        titulo: proyectoData.titulo,
+        ubicacion: proyectoData.ubicacion
+      });
+
+      if (response.ok) {
+        mostrarMensajeFormularioProyecto((resultado && resultado.message) || 'Presupuesto convertido en proyecto con éxito.', 'success');
+        mostrarMensajeConversion('El presupuesto se convirtió en proyecto correctamente.', 'success');
+        aplicarExitoConversion();
+        resetFormulario();
+        await Promise.all([cargarProyectos(), cargarPresupuestos()]);
+        return;
+      }
+
+      if (response.status === 409) {
+        mostrarMensajeFormularioProyecto((resultado && resultado.error) || 'El presupuesto ya fue convertido en proyecto.', 'error');
+        mostrarMensajeConversion((resultado && resultado.error) || 'El presupuesto ya fue convertido en proyecto.', 'error');
+        aplicarExitoConversion();
+        await Promise.all([cargarProyectos(), cargarPresupuestos()]);
+        return;
+      }
+
+      const mensaje = (resultado && resultado.error) || 'No se pudo convertir el presupuesto en proyecto.';
+      mostrarMensajeFormularioProyecto(mensaje, 'error');
+      return;
+    } catch (error) {
+      const mensaje = error && error.message ? error.message : 'No se pudo completar la conversión desde el formulario.';
+      mostrarMensajeFormularioProyecto(mensaje, 'error');
+      return;
+    } finally {
+      btnSubmit.disabled = false;
+      if (formularioTieneOrigenPresupuesto() && !proyectoIdInput.value) {
+        btnSubmit.textContent = FORM_SUBMIT_DESDE_PRESUPUESTO;
+      } else if (!proyectoIdInput.value) {
+        btnSubmit.textContent = FORM_SUBMIT_DEFAULT;
+      } else {
+        btnSubmit.textContent = 'Actualizar Proyecto';
+      }
+    }
+  }
+
   const url = esEdicion ? `${API_URL}/${id}` : API_URL;
   const method = esEdicion ? 'PUT' : 'POST';
 
@@ -145,11 +305,11 @@ async function guardarProyecto(e) {
       resetFormulario();
       cargarProyectos();
     } else {
-      const errData = await response.json();
-      alert(`Error: ${errData.error}`);
+      const errData = await leerRespuestaJson(response);
+      mostrarMensajeFormularioProyecto((errData && errData.error) || 'No se pudo guardar el proyecto.', 'error');
     }
   } catch (error) {
-    console.error('Error al guardar proyecto:', error);
+    mostrarMensajeFormularioProyecto('Error de conexión al guardar el proyecto.', 'error');
   }
 }
 
@@ -184,15 +344,60 @@ window.prepararEdicion = function(id, titulo, cliente, ubicacion, estado, presup
   formTitle.textContent = `Editar Proyecto #${id}`;
   btnSubmit.textContent = 'Actualizar Proyecto';
   btnCancel.classList.remove('hidden');
+  limpiarOrigenPresupuestoFormulario();
+  limpiarMensajeFormularioProyecto();
 };
 
 // Resetear el formulario a su estado original
 function resetFormulario() {
   proyectoForm.reset();
   proyectoIdInput.value = '';
-  formTitle.textContent = 'Registrar Nuevo Proyecto';
-  btnSubmit.textContent = 'Guardar Proyecto';
+  formTitle.textContent = FORM_TITLE_DEFAULT;
+  btnSubmit.textContent = FORM_SUBMIT_DEFAULT;
   btnCancel.classList.add('hidden');
+  limpiarOrigenPresupuestoFormulario();
+  limpiarMensajeFormularioProyecto();
+}
+
+function limpiarOrigenPresupuestoFormulario() {
+  delete proyectoForm.dataset.origenPresupuestoId;
+  delete proyectoForm.dataset.origenPresupuestoPendiente;
+}
+
+function marcarOrigenPresupuestoFormulario() {
+  if (calculatorForm.dataset.presupuestoId) {
+    proyectoForm.dataset.origenPresupuestoId = calculatorForm.dataset.presupuestoId;
+    delete proyectoForm.dataset.origenPresupuestoPendiente;
+  } else {
+    proyectoForm.dataset.origenPresupuestoPendiente = 'true';
+    delete proyectoForm.dataset.origenPresupuestoId;
+  }
+}
+
+function formularioTieneOrigenPresupuesto() {
+  return Boolean(proyectoForm.dataset.origenPresupuestoId || proyectoForm.dataset.origenPresupuestoPendiente === 'true');
+}
+
+function limpiarMensajeFormularioProyecto() {
+  const existente = document.getElementById('proyecto-form-feedback');
+  if (existente) {
+    existente.textContent = '';
+    existente.className = 'form-feedback';
+    existente.setAttribute('role', 'status');
+  }
+}
+
+function mostrarMensajeFormularioProyecto(mensaje, tipo) {
+  let contenedor = document.getElementById('proyecto-form-feedback');
+  if (!contenedor) {
+    contenedor = document.createElement('div');
+    contenedor.id = 'proyecto-form-feedback';
+    contenedor.setAttribute('aria-live', 'polite');
+    proyectoForm.appendChild(contenedor);
+  }
+  contenedor.textContent = mensaje;
+  contenedor.className = `form-feedback ${tipo === 'error' ? 'form-feedback-error' : 'form-feedback-success'}`;
+  contenedor.setAttribute('role', tipo === 'error' ? 'alert' : 'status');
 }
 
 // Helpers
@@ -211,6 +416,64 @@ function escapeQuotes(str) {
 }
 
 // --- CALCULADORA DE PRESUPUESTO ---
+function obtenerEtiquetaTipoMural(tipoMural) {
+  const mapa = {
+    estandar: 'Estándar',
+    complejo: 'Complejo',
+    ultra: 'Ultra Complexo'
+  };
+  return mapa[tipoMural] || tipoMural;
+}
+
+function generarTituloSugerido(cliente, tipoMural) {
+  const clienteSeguro = cliente && cliente.trim() ? cliente.trim() : 'Cliente sin nombre';
+  return `Mural ${obtenerEtiquetaTipoMural(tipoMural)} - ${clienteSeguro}`;
+}
+
+function limpiarMensajeConversion() {
+  conversionFeedback.textContent = '';
+  conversionFeedback.className = 'conversion-feedback';
+  delete conversionFeedback.dataset.tipo;
+}
+
+function mostrarMensajeConversion(mensaje, tipo) {
+  conversionFeedback.textContent = mensaje;
+  conversionFeedback.className = `conversion-feedback ${tipo === 'error' ? 'conversion-feedback-error' : 'conversion-feedback-success'}`;
+  conversionFeedback.dataset.tipo = tipo;
+  conversionFeedback.setAttribute('role', tipo === 'error' ? 'alert' : 'status');
+}
+
+function limpiarEstadoConversion() {
+  delete calculatorForm.dataset.presupuestoId;
+  btnConvertirProyecto.disabled = false;
+  btnConvertirProyecto.textContent = CONVERSION_BTN_DEFAULT;
+  limpiarMensajeConversion();
+}
+
+function mostrarAccionesConversion(costeTotal) {
+  conversionActions.classList.remove('hidden');
+  conversionImporte.textContent = `€${Number(costeTotal).toLocaleString('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
+function ocultarAccionesConversion() {
+  conversionActions.classList.add('hidden');
+  conversionImporte.textContent = '-';
+}
+
+function obtenerDatosCalculo() {
+  const cliente = (calculatorForm.dataset.cliente || '').trim();
+  const superficie = parseFloat(calculatorForm.dataset.superficie);
+  const altura = parseFloat(calculatorForm.dataset.altura);
+  const tipoMural = calculatorForm.dataset.tipoMural || '';
+  const costeTotal = parseFloat(calculatorForm.dataset.costeTotal);
+  const datosValidos = cliente
+    && Number.isFinite(superficie) && superficie > 0
+    && Number.isFinite(altura) && altura > 0
+    && ['estandar', 'complejo', 'ultra'].includes(tipoMural)
+    && Number.isFinite(costeTotal) && costeTotal > 0;
+  return { cliente, superficie, altura, tipoMural, costeTotal, datosValidos };
+}
+
 function calcularPresupuesto() {
   const cliente = document.getElementById('cliente-calc').value.trim();
   const superficie = parseFloat(document.getElementById('superficie-calc').value);
@@ -218,120 +481,172 @@ function calcularPresupuesto() {
   const tipoMural = document.getElementById('tipo-mural-calc').value;
 
   if (!superficie || superficie <= 0) {
-    resultadosDiv.innerHTML = '<p style="color:#ff007f;">Error: La superficie debe ser mayor a 0.</p>';
+    resultadosDiv.innerHTML = '<p class="calculator-error">Error: la superficie debe ser mayor a 0.</p>';
+    ocultarAccionesConversion();
+    limpiarEstadoConversion();
+    btnEnviar.classList.add('hidden');
     return;
   }
   if (!altura || altura <= 0) {
-    resultadosDiv.innerHTML = '<p style="color:#ff007f;">Error: La altura debe ser mayor a 0.</p>';
+    resultadosDiv.innerHTML = '<p class="calculator-error">Error: la altura debe ser mayor a 0.</p>';
+    ocultarAccionesConversion();
+    limpiarEstadoConversion();
+    btnEnviar.classList.add('hidden');
+    return;
+  }
+  if (!cliente) {
+    resultadosDiv.innerHTML = '<p class="calculator-error">Error: el cliente es obligatorio para calcular el presupuesto.</p>';
+    ocultarAccionesConversion();
+    limpiarEstadoConversion();
+    btnEnviar.classList.add('hidden');
     return;
   }
 
-  // Precios base por tipo de mural
   const preciosBase = {
     estandar: 150,
     complejo: 220,
     ultra: 300
   };
 
-  // Coste por m² ajustado por altura (mayor altura = mayor coste)
   const factorAltura = 1 + (altura / 100);
   const precioBase = preciosBase[tipoMural];
   const costePorM2 = precioBase * factorAltura;
   const costeTotal = superficie * costePorM2;
-
-  // Número de drones necesarios (cada drone puede pintar ~50 m² por vuelo)
   const dronesNecesarios = Math.ceil(superficie / 50);
-
-  // Tiempo estimado de pintado (horas): 0.5h por cada 10 m², ajustado por altura
   const tiempoHoras = Math.ceil((superficie / 10) * (1 + altura / 50));
 
-  // Mostrar resultados
   resultadosDiv.innerHTML = `
     <div class="result-item">
-      <span>Coste Total Estimado:</span>
-      <strong>€${costeTotal.toLocaleString('es-ES', { minimumFractionDigits: 2 })}</strong>
+      <span>Coste total estimado:</span>
+      <strong>€${costeTotal.toLocaleString('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
     </div>
     <div class="result-item">
-      <span>Drones Necesarios:</span>
+      <span>Drones necesarios:</span>
       <strong>${dronesNecesarios}</strong>
     </div>
     <div class="result-item">
-      <span>Tiempo Estimado de Pintado:</span>
+      <span>Tiempo estimado de pintado:</span>
       <strong>${tiempoHoras} horas</strong>
     </div>
     <div class="result-item">
-      <span>Tipo de Mural:</span>
-      <strong>${tipoMural}</strong>
+      <span>Tipo de mural:</span>
+      <strong>${obtenerEtiquetaTipoMural(tipoMural)}</strong>
     </div>
   `;
 
-  // Guardar datos para enviar
-  calculatorForm.dataset.costeTotal = costeTotal;
-  calculatorForm.dataset.superficie = superficie;
-  calculatorForm.dataset.altura = altura;
+  calculatorForm.dataset.costeTotal = String(costeTotal);
+  calculatorForm.dataset.superficie = String(superficie);
+  calculatorForm.dataset.altura = String(altura);
   calculatorForm.dataset.tipoMural = tipoMural;
   calculatorForm.dataset.cliente = cliente;
+  delete calculatorForm.dataset.presupuestoId;
 
-  // Mostrar botón de enviar
   btnEnviar.classList.remove('hidden');
+  btnConvertirProyecto.disabled = false;
+  btnConvertirProyecto.textContent = CONVERSION_BTN_DEFAULT;
+  mostrarAccionesConversion(costeTotal);
+  limpiarMensajeConversion();
 }
 
-function enviarCalculadora(e) {
-  e.preventDefault();
+async function leerRespuestaJson(response) {
+  const texto = await response.text();
+  if (!texto) return null;
+  try {
+    return JSON.parse(texto);
+  } catch (error) {
+    return null;
+  }
+}
 
-  const cliente = document.getElementById('cliente-calc').value.trim();
-  const superficie = parseFloat(document.getElementById('superficie-calc').value);
-  const altura = parseFloat(document.getElementById('altura-calc').value);
-  const tipoMural = document.getElementById('tipo-mural-calc').value;
-  const costeTotal = parseFloat(calculatorForm.dataset.costeTotal);
-
-  // Obtener fecha actual en zona Europa/Madrid
+function obtenerFechaMadrid() {
   const ahora = new Date();
   const year = ahora.getFullYear();
   const month = String(ahora.getMonth() + 1).padStart(2, '0');
   const day = String(ahora.getDate()).padStart(2, '0');
   const hour = String(ahora.getHours()).padStart(2, '0');
   const minute = String(ahora.getMinutes()).padStart(2, '0');
-  const fechaMadrid = `${year}-${month}-${day}T${hour}:${minute}`;
+  return `${year}-${month}-${day}T${hour}:${minute}`;
+}
 
-  const presupuestoData = {
-    cliente: cliente || 'Sin cliente',
-    superficie_m2: superficie,
-    altura_m: altura,
-    tipo_mural: tipoMural,
-    fecha_estimada: fechaMadrid,
-    coste_total: costeTotal
+function construirDatosPresupuesto(datos) {
+  return {
+    cliente: datos.cliente || 'Sin cliente',
+    superficie_m2: datos.superficie,
+    altura_m: datos.altura,
+    tipo_mural: datos.tipoMural,
+    fecha_estimada: obtenerFechaMadrid(),
+    coste_total: datos.costeTotal
   };
+}
 
-  fetch(BUDGET_API_URL, {
+async function guardarPresupuestoSiHaceFalta() {
+  if (calculatorForm.dataset.presupuestoId) {
+    return calculatorForm.dataset.presupuestoId;
+  }
+
+  const datos = obtenerDatosCalculo();
+  if (!datos.datosValidos) {
+    throw new Error('No hay un cálculo válido para guardar el presupuesto.');
+  }
+
+  const response = await fetch(BUDGET_API_URL, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(presupuestoData)
-  })
-  .then(response => {
-    if (!response.ok) {
-      throw new Error('Error al enviar presupuesto');
-    }
-    return response.json();
-  })
-  .then(data => {
-    alert(`Presupuesto guardado con éxito. ID: ${data.data.id}`);
-    calculatorForm.reset();
-    resultadosDiv.innerHTML = '<p>Introduce los datos y haz clic en "Calcular"</p>';
-    btnEnviar.classList.add('hidden');
-    cargarPresupuestos();
-  })
-  .catch(error => {
-    alert('Error al guardar el presupuesto.');
-    console.error(error);
+    body: JSON.stringify(construirDatosPresupuesto(datos))
   });
+  const resultado = await leerRespuestaJson(response);
+
+  if (!response.ok) {
+    const mensaje = (resultado && resultado.error) || 'No se pudo guardar el presupuesto.';
+    const error = new Error(mensaje);
+    error.status = response.status;
+    throw error;
+  }
+
+  const id = resultado && resultado.data && resultado.data.id;
+  if (!id) {
+    throw new Error('La respuesta del servidor no incluyó el identificador del presupuesto.');
+  }
+  calculatorForm.dataset.presupuestoId = String(id);
+  return String(id);
+}
+
+async function enviarCalculadora(e) {
+  e.preventDefault();
+  if (calculatorForm.dataset.enviando === 'true') return;
+  limpiarMensajeConversion();
+
+  const datos = obtenerDatosCalculo();
+  if (!datos.datosValidos) {
+    mostrarMensajeConversion('Primero debe calcular un presupuesto válido antes de guardarlo.', 'error');
+    return;
+  }
+
+  calculatorForm.dataset.enviando = 'true';
+  btnEnviar.disabled = true;
+  try {
+    const id = await guardarPresupuestoSiHaceFalta();
+    mostrarMensajeConversion(`Presupuesto guardado con éxito. ID: ${id}. Ya puede convertirlo en proyecto.`, 'success');
+    btnEnviar.classList.add('hidden');
+    mostrarAccionesConversion(datos.costeTotal);
+    await cargarPresupuestos();
+  } catch (error) {
+    const mensaje = error && error.message ? error.message : 'Error al guardar el presupuesto.';
+    mostrarMensajeConversion(mensaje, 'error');
+  } finally {
+    delete calculatorForm.dataset.enviando;
+    btnEnviar.disabled = false;
+  }
 }
 
 async function cargarPresupuestos() {
   try {
     const response = await fetch(BUDGET_API_URL);
-    const result = await response.json();
-    renderTablaPresupuestos(result.data);
+    const result = await leerRespuestaJson(response);
+    if (!response.ok) {
+      throw new Error((result && result.error) || 'No se pudieron cargar los presupuestos.');
+    }
+    renderTablaPresupuestos(result ? result.data : []);
   } catch (error) {
     console.error('Error al cargar presupuestos:', error);
   }
@@ -343,19 +658,22 @@ function renderTablaPresupuestos(presupuestos) {
   tablaPresupuestosBody.innerHTML = '';
 
   if (!presupuestos || presupuestos.length === 0) {
-    tablaPresupuestosBody.innerHTML = `<tr><td colspan="6" style="text-align:center;">No hay presupuestos registrados aún.</td></tr>`;
+    tablaPresupuestosBody.innerHTML = `<tr><td colspan="7" style="text-align:center;">No hay presupuestos registrados aún.</td></tr>`;
     return;
   }
 
   presupuestos.forEach((p) => {
     const tr = document.createElement('tr');
+    const estado = p.estado || 'Pendiente';
+    const claseEstado = estado === 'Aceptado' ? 'badge-completado' : 'badge-planificacion';
     tr.innerHTML = `
       <td>#${p.id}</td>
       <td>${p.cliente}</td>
       <td>${Number(p.superficie_m2).toLocaleString('es-ES')} m²</td>
       <td>${Number(p.altura_m)} m</td>
-      <td>${p.tipo_mural}</td>
-      <td>€${Number(p.coste_total).toLocaleString('es-ES', { minimumFractionDigits: 2 })}</td>
+      <td>${obtenerEtiquetaTipoMural(p.tipo_mural)}</td>
+      <td>€${Number(p.coste_total).toLocaleString('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+      <td><span class="badge ${claseEstado}">${estado}</span></td>
     `;
     tablaPresupuestosBody.appendChild(tr);
   });
